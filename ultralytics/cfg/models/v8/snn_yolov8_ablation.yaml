@@ -1,0 +1,134 @@
+# Ultralytics YOLO 🚀, AGPL-3.0 license
+# SNN-YOLOv8 Ablation Study Configuration
+
+# Parameters
+nc: 80  # number of classes
+scales: # model compound scaling constants
+  n: [0.33, 0.375, 1024]  # SpikeYOLOn
+  s: [0.33, 0.5, 1024]    # SpikeYOLOs
+  m: [0.5, 0.625, 7024]   # SpikeYOLOm
+  l: [0.5, 0.75, 1024]    # SpikeYOLOl
+
+# Ablation configurations
+ablation_configs:
+  baseline:
+    description: "完整SpikeYOLO（双分支SNN块）"
+    snn1_type: "snn1"  # MS_AllConvBlock 使用原始SNN-Block-1
+    snn2_type: "snn2"  # MS_ConvBlock 使用原始SNN-Block-2
+  
+  only_snn1:
+    description: "仅使用SNN-Block-1"
+    snn1_type: "snn1"
+    snn2_type: "snn1"  # 所有块都使用SNN-Block-1
+  
+  only_snn2:
+    description: "仅使用SNN-Block-2"
+    snn1_type: "snn2"
+    snn2_type: "snn2"  # 所有块都使用SNN-Block-2
+  
+  ann_baseline:
+    description: "ANN基线"
+    snn1_type: "ann"
+    snn2_type: "ann"  # 所有块使用ANN版本
+  
+  no_repconv:
+    description: "无重参数卷积"
+    snn1_type: "snn1"
+    snn2_type: "no_repconv"  # SNN-Block-2不使用重参数卷积
+  
+  no_sepconv:
+    description: "无SepConv"
+    snn1_type: "no_sepconv"  # SNN-Block-1不使用SepConv
+    snn2_type: "snn2"
+  
+  simple_snn:
+    description: "简化SNN"
+    snn1_type: "simple"
+    snn2_type: "simple"  # 使用简化版本
+
+# 默认使用baseline配置
+ablation_type: "baseline"  # 可改为其他配置如 "only_snn1", "ann_baseline" 等
+
+# 网络架构（会根据ablation_type自动调整块类型）
+backbone:
+  # 第0层: 增加时间维度
+  - [-1, 1, MS_GetT, [3, 1]]  # [1,3,640,640]->[1,1,3,640,640]
+  
+  # 第1层: 下采样
+  - [-1, 1, MS_DownSampling, [128, 7, 4, 2, True]]  # [1,1,3,640,640]->[1,1,64,160,160]
+  
+  # 低层特征: 使用SNN-Block-1 (MS_AllConvBlock)
+  - [-1, 3, MS_AllConvBlock, [4, 7, 'snn1']]  # [1,1,64,160,160]->[1,1,64,160,160]
+  
+  # 第3层: 下采样
+  - [-1, 1, MS_DownSampling, [256, 3, 2, 1, False]]  # [1,1,64,160,160]->[1,1,128,80,80]
+  
+  # 低层特征: 使用SNN-Block-1
+  - [-1, 6, MS_AllConvBlock, [4, 7, 'snn1']]  # [1,1,128,80,80]->[1,1,128,80,80]
+  
+  # 第5层: 下采样
+  - [-1, 1, MS_DownSampling, [512, 3, 2, 1, False]]  # [1,1,128,80,80]->[1,1,256,40,40]
+  
+  # 中层特征: 开始使用SNN-Block-2 (MS_ConvBlock)
+  - [-1, 9, MS_ConvBlock, [3, 7, 'snn2']]  # [1,1,256,40,40]->[1,1,256,40,40]
+  
+  # 第7层: 下采样
+  - [-1, 1, MS_DownSampling, [1024, 3, 2, 1, False]]  # [1,1,256,40,40]->[1,1,512,20,20]
+  
+  # 高层特征: 使用SNN-Block-2
+  - [-1, 3, MS_ConvBlock, [2, 7, 'snn2']]  # [1,1,512,20,20]->[1,1,512,20,20]
+  
+  # 第9层: SPPF
+  - [-1, 1, SpikeSPPF, [1024, 5]]  # [1,512,20,20]->[1,512,20,20]
+
+head:
+  # 第10层: 标准卷积
+  - [-1, 1, MS_StandardConv, [512, 1, 1]]  # [1,1,512,20,20]->[1,1,256,20,20]
+  
+  # 第11层: 上采样
+  - [-1, 1, nn.Upsample, [None, '(1,2,2)', 'nearest']]  # [1,1,256,20,20]->[1,1,256,40,40]
+  
+  # 第12层: 使用SNN-Block-2
+  - [-1, 1, MS_ConvBlock, [3, 7, 'snn2']]  # [1,1,256,40,40]->[1,1,256,40,40]
+  
+  # 第13层: 特征拼接
+  - [[-1, 6], 1, Concat, [2]]  # [1,1,256,40,40]+[1,1,256,40,40] == [1,1,512,40,40]
+  
+  # 第14层: 标准卷积
+  - [-1, 1, MS_StandardConv, [256, 1, 1]]  # [1,1,512,40,40]->[1,1,128,40,40]
+  
+  # 第15层: 上采样
+  - [-1, 1, nn.Upsample, [None, '(1,2,2)', 'nearest']]  # [1,1,128,40,40]->[1,1,128,80,80]
+  
+  # 第16层: 使用SNN-Block-1
+  - [-1, 1, MS_AllConvBlock, [4, 7, 'snn1']]  # [1,1,128,40,40]->[1,1,128,40,40]
+  
+  # 第17层: 特征拼接
+  - [[-1, 4], 1, Concat, [2]]  # [1,1,128,80,80]+[1,1,128,80,80] == [1,1,256,80,80]
+  
+  # 第18层: 标准卷积
+  - [-1, 1, MS_StandardConv, [256, 1, 1]]  # [1,1,256,80,80]->[1,1,128,80,80]
+  
+  # 第19层: 使用SNN-Block-1 (输出层P3)
+  - [-1, 1, MS_AllConvBlock, [4, 7, 'snn1']]  # [1,1,128,80,80]->[1,1,128,80,80]
+  
+  # 第20层: 下采样
+  - [-1, 1, MS_StandardConv, [256, 3, 2]]  # [1,1,128,80,80]->[1,1,128,40,40]
+  
+  # 第21层: 特征拼接
+  - [[-1, 14], 1, Concat, [2]]  # [1,1,128,40,40]+[1,1,128,40,40] == [1,1,256,40,40]
+  
+  # 第22层: 使用SNN-Block-2 (输出层P4)
+  - [-1, 1, MS_ConvBlock, [3, 7, 'snn2']]  # [1,1,256,40,40]->[1,1,256,40,40]
+  
+  # 第23层: 下采样
+  - [-1, 1, MS_StandardConv, [512, 3, 2]]  # [1,1,256,40,40]->[1,1,256,20,20]
+  
+  # 第24层: 特征拼接
+  - [[-1, 10], 1, Concat, [2]]  # [1,1,256,20,20]+[1,1,256,20,20] == [1,1,512,20,20]
+  
+  # 第25层: 使用SNN-Block-2 (输出层P5)
+  - [-1, 1, MS_ConvBlock, [1, 7, 'snn2']]  # [1,1,512,20,20]->[1,1,512,20,20]
+  
+  # 第26层: 检测头
+  - [[19, 22, 25], 1, SpikeDetect, [nc]]  # 检测P3, P4, P5
